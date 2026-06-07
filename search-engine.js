@@ -97,10 +97,112 @@ function checkAllConditionsWithPlayerMode(decks, conditions) {
   return true;
 }
 
+// getConditionCandidateSlots: returns array of slot keys where condition can be satisfied
+// Slot keys: 'hmN' (HM 1-7 initial offer), 'rerollN' (reroll slot 1-based from deck tail)
+function getConditionCandidateSlots(deck, condition) {
+  var perkId = condition.perk;
+  var mountain = condition.mountain;
+  var mode = condition.mode;
+  var rerolls = condition.rerolls || 0;
+  var slots = [];
+
+  var hmStart, hmEnd;
+  if (mountain === 'any') {
+    hmStart = 1;
+    hmEnd = 7;
+  } else if (mode === 'exact') {
+    hmStart = mountain;
+    hmEnd = mountain;
+  } else {
+    hmStart = 1;
+    hmEnd = mountain;
+  }
+
+  for (var hm = hmStart; hm <= hmEnd; hm++) {
+    var start = (hm - 1) * 3;
+    var end = Math.min(hm * 3, deck.length);
+    for (var i = start; i < end; i++) {
+      if (deck[i] === perkId) { slots.push('hm' + hm); break; }
+    }
+  }
+
+  for (var r = 1; r <= rerolls; r++) {
+    var rEnd = deck.length - (r - 1) * 3;
+    var rStart = Math.max(0, deck.length - r * 3);
+    for (var i = rStart; i < rEnd; i++) {
+      if (deck[i] === perkId) { slots.push('reroll' + r); break; }
+    }
+  }
+
+  return slots;
+}
+
+// bipartiteMatch: returns true if every task can be assigned a unique slot
+// candidateLists[i] = array of slot-id strings for task i
+function bipartiteMatch(candidateLists) {
+  var n = candidateLists.length;
+  if (n === 0) return true;
+  var matchSlot = {};
+
+  function dfs(taskIdx, visited) {
+    var cands = candidateLists[taskIdx];
+    for (var k = 0; k < cands.length; k++) {
+      var slot = cands[k];
+      if (visited[slot]) continue;
+      visited[slot] = true;
+      if (matchSlot[slot] === undefined || dfs(matchSlot[slot], visited)) {
+        matchSlot[slot] = taskIdx;
+        return true;
+      }
+    }
+    return false;
+  }
+
+  for (var i = 0; i < n; i++) {
+    if (!dfs(i, {})) return false;
+  }
+  return true;
+}
+
+// checkAllConditionsWithMatchingAndPlayerMode: like checkAllConditionsWithPlayerMode
+// but uses bipartite matching to ensure no two conditions share the same HM/reroll slot.
+// Each HM slot (per player) can satisfy at most one condition.
+//   players:'all'  → one task per player (each restricted to that player's slots)
+//   players:'any'  → one task with slots pooled across all players
+function checkAllConditionsWithMatchingAndPlayerMode(decks, conditions) {
+  if (conditions.length === 0) return true;
+  if (decks.length === 0) return false;
+
+  var taskCandidates = [];
+
+  for (var i = 0; i < conditions.length; i++) {
+    var cond = conditions[i];
+    if ((cond.players || 'any') === 'all') {
+      for (var p = 0; p < decks.length; p++) {
+        var rawSlots = getConditionCandidateSlots(decks[p], cond);
+        taskCandidates.push(rawSlots.map(function(s) { return 'p' + p + ':' + s; }));
+      }
+    } else {
+      var pooled = [];
+      for (var p = 0; p < decks.length; p++) {
+        var rawSlots = getConditionCandidateSlots(decks[p], cond);
+        for (var s = 0; s < rawSlots.length; s++) {
+          pooled.push('p' + p + ':' + rawSlots[s]);
+        }
+      }
+      taskCandidates.push(pooled);
+    }
+  }
+
+  return bipartiteMatch(taskCandidates);
+}
+
 if (typeof module !== 'undefined') {
   module.exports = {
     checkCondition, checkAllConditions,
     checkConditionMultiPlayer, checkAllConditionsMultiPlayer,
     checkAllConditionsAllPlayers, checkAllConditionsWithPlayerMode,
+    getConditionCandidateSlots, bipartiteMatch,
+    checkAllConditionsWithMatchingAndPlayerMode,
   };
 }
